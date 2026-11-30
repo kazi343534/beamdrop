@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#07090f">
+  <meta name="description" content="Beam sends files directly between devices in your browser. No app, no accounts, no cloud, no size limit.">
+  <meta name="beam-signal" content="">
+  <title>Beam — send files at LAN speed</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css?v=2">
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true">
+    <span class="glow glow-a"></span>
+    <span class="glow glow-b"></span>
+    <span class="grid-lines"></span>
+  </div>
+
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Beam home">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M13.2 2 5 13.4h5.5L10.8 22 19 10.6h-5.5L13.2 2Z"/></svg>
+      </span>
+      <span class="brand-name">Beam</span>
+    </a>
+    <div class="net-pill" id="netPill" title="Signaling server connection">
+      <span class="dot" id="netDot"></span>
+      <span id="netText">Offline</span>
+    </div>
+  </header>
+
+  <main class="shell">
+    <!-- ── Home ─────────────────────────────────────────────── -->
+    <section class="view" id="viewHome">
+      <div class="hero">
+        <div class="eyebrow-pill">
+          <span class="dot dot-green"></span>
+          Direct peer-to-peer · encrypted
+        </div>
+
+        <h1>Send files at<br><span class="gradient">LAN speed.</span></h1>
+
+        <p class="lede">
+          Move anything between your devices, straight through the browser.
+          No app to install, no account, no upload, no size limit.
+        </p>
+
+        <div class="hero-actions">
+          <button class="btn btn-primary btn-xl" id="btnSendFiles" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5 5 5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            Send files
+          </button>
+
+          <div class="join-box">
+            <input
+              class="code-input"
+              id="codeInput"
+              type="text"
+              inputmode="text"
+              autocomplete="off"
+              autocapitalize="characters"
+              spellcheck="false"
+              maxlength="6"
+              placeholder="ENTER CODE"
+              aria-label="Six character room code">
+            <button class="btn btn-secondary" id="btnJoin" type="button">Connect</button>
+          </div>
+        </div>
+
+        <button class="drop drop-home" id="homeDrop" type="button">
+          <span class="drop-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 16V4m0 0L7 9m5-5 5 5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span><strong>Drop files here</strong> to start a transfer</span>
+        </button>
+
+        <ul class="features" aria-label="Features">
+          <li><span class="tick">✓</span> 10–20 MB/s on Wi-Fi</li>
+          <li><span class="tick">✓</span> End-to-end encrypted</li>
+          <li><span class="tick">✓</span> Any file, any size</li>
+          <li><span class="tick">✓</span> Works on every OS</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ── Room ─────────────────────────────────────────────── -->
+    <section class="view room-view hidden" id="viewRoom">
+      <div class="room-grid">
+        <div class="room-main">
+          <div class="card room-head">
+            <div class="room-head-top">
+              <div class="room-heading">
+                <div class="eyebrow" id="roleEyebrow">Sending</div>
+                <h2 id="roomTitle">Waiting for the other device</h2>
+                <p class="hint" id="roomHint">Share the code or invite link below.</p>
+              </div>
+              <div class="code-wrap">
+                <div class="code-label">Room code</div>
+                <button class="code-btn" id="btnCopyCode" type="button" title="Copy room code" aria-label="Copy room code">
+                  <span id="codeDisplay">······</span>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+                </button>
+                <button class="link-btn" id="btnCopyLink" type="button">Copy invite link</button>
+              </div>
+            </div>
+
+            <div class="status-strip">
+              <span class="dot" id="statusDot"></span>
+              <span id="statusText">Starting…</span>
+              <span class="spacer"></span>
+              <span class="path-badge hidden" id="pathBadge"></span>
+              <span class="speed-badge" id="speedText">—</span>
+              <button class="status-link" id="btnLeave" type="button">Leave</button>
+            </div>
+          </div>
+
+          <!-- Sender -->
+          <div class="card hidden" id="senderCard">
+            <div class="card-head">
+              <h3>Your files</h3>
+              <span class="muted" id="filesMeta"></span>
+            </div>
+            <button class="drop" id="roomDrop" type="button">
+              <span class="drop-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+              </span>
+              <span><strong>Choose files</strong> or drop them here</span>
+              <span class="muted small">Any type · any size · multiple files</span>
+            </button>
+            <ul class="file-list" id="fileList"></ul>
+            <div class="card-actions">
+              <button class="btn btn-primary" id="btnStart" type="button" disabled>Start transfer</button>
+              <button class="btn btn-ghost" id="btnCancel" type="button">Cancel</button>
+            </div>
+          </div>
+
+          <!-- Receiver -->
+          <div class="card hidden" id="receiverCard">
+            <div class="card-head">
+              <h3>Incoming files</h3>
+              <span class="muted" id="recvMeta"></span>
+            </div>
+            <div class="waiting" id="waitingBox">
+              <div class="pulse" aria-hidden="true"><i></i><i></i><i></i></div>
+              <p id="waitingText">Waiting for the sender to offer files…</p>
+            </div>
+            <ul class="file-list" id="incomingList"></ul>
+            <div class="card-actions hidden" id="acceptActions">
+              <button class="btn btn-primary" id="btnAccept" type="button">Accept &amp; save</button>
+              <button class="btn btn-ghost" id="btnDecline" type="button">Decline</button>
+            </div>
+          </div>
+
+          <!-- Transfer progress -->
+          <div class="card hidden" id="progressCard">
+            <div class="card-head">
+              <h3 id="progressTitle">Transferring</h3>
+              <span class="muted" id="progressPercent">0%</span>
+            </div>
+            <div class="bar" role="progressbar" aria-label="Transfer progress" aria-valuemin="0" aria-valuemax="100" id="progressTrack">
+              <span id="progressBar"></span>
+            </div>
+            <div class="progress-meta">
+              <span id="progressBytes">0 B / 0 B</span>
+              <span id="progressEta"></span>
+            </div>
+            <ul class="file-list" id="transferList"></ul>
+          </div>
+
+          <!-- Done -->
+          <div class="card hidden" id="doneCard">
+            <div class="card-head">
+              <h3 id="doneTitle">Transfer complete</h3>
+              <span class="muted" id="doneMeta"></span>
+            </div>
+            <ul class="file-list" id="doneList"></ul>
+            <p class="note hidden" id="storageNote">Files are kept in this browser's private storage until you delete them.</p>
+            <div class="card-actions">
+              <button class="btn btn-primary" id="btnNew" type="button">New transfer</button>
+              <button class="btn btn-ghost hidden" id="btnClearFiles" type="button">Delete received files</button>
+            </div>
+          </div>
+
+        </div>
+
+        <aside class="room-side">
+          <div class="card side-card invite-card" id="inviteCard">
+            <h3>Invite</h3>
+            <div class="qr" id="qrBox"></div>
+            <p class="muted small" id="inviteHint">Scan this with the other device, or send it the link.</p>
+          </div>
+          <div class="card side-card">
+            <h3>Direct by design</h3>
+            <p class="muted small">
+              The server only introduces the two devices. Files travel directly between browsers,
+              encrypted with DTLS — never through a cloud.
+            </p>
+            <ul class="mini-facts">
+              <li><span class="dot dot-green"></span> No uploads</li>
+              <li><span class="dot dot-green"></span> No size limit</li>
+              <li><span class="dot dot-green"></span> No account</li>
+            </ul>
+          </div>
+        </aside>
+      </div>
+
+      <details class="logbox">
+        <summary>Activity log</summary>
+        <pre id="log"></pre>
+      </details>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>Beam</span>
+    <span class="footer-dot">·</span>
+    <span>Direct P2P file transfer</span>
+    <span class="footer-dot">·</span>
+    <span>No account, no cloud, no tracking</span>
+  </footer>
+
+  <input id="fileInput" type="file" multiple hidden>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="/vendor/qrcode.js" defer></script>
+  <script src="/app.js?v=2" type="module"></script>
+</body>
+</html>

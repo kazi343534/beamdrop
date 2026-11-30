@@ -1,0 +1,33 @@
+{
+  "name": "beamdrop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Beam — browser-to-browser file transfer at LAN speed over WebRTC",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "test:e2e": "node scripts/e2e.mjs",
+    "test:e2e:multi": "MULTI=1 SIZE_MB=10 node scripts/e2e.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "webrtc",
+    "p2p",
+    "file-transfer",
+    "file-sharing",
+    "datachannel",
+    "opfs",
+    "no-upload"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.1",
+    "qrcode-generator": "^2.0.4"
+  }
+}
