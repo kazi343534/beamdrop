@@ -9,6 +9,14 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const SIZE_MB = Number(process.env.SIZE_MB || 200);
 const MULTI = Boolean(process.env.MULTI);
+const PHOTOS = Number(process.env.PHOTOS || 0);
+const BATCHES = Math.max(1, Number(process.env.BATCHES || 1));
+const RELAY = Boolean(process.env.RELAY);
+const FAIL_RTC = Boolean(process.env.FAIL_RTC);
+const NO_WRITABLE = Boolean(process.env.NO_WRITABLE);
+const EXPECT_STORAGE = process.env.EXPECT_STORAGE || '';
+const PHOTO_MIN_KB = Number(process.env.PHOTO_MIN_KB || 80);
+const PHOTO_MAX_KB = Number(process.env.PHOTO_MAX_KB || 400);
 const SHOTS = path.join(ROOT, 'shots');
 
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -27,7 +35,20 @@ function makeFile(name, sizeBytes) {
   return { path: target, size: sizeBytes };
 }
 
+function makePhotoFiles() {
+  // Simulates a mixed-size photo album (80–400 KB each by default).
+  const min = Math.max(1, PHOTO_MIN_KB) * 1024;
+  const span = Math.max(1, (Math.max(PHOTO_MIN_KB + 1, PHOTO_MAX_KB) - PHOTO_MIN_KB) * 1024);
+  const files = [];
+  for (let index = 0; index < PHOTOS; index += 1) {
+    const size = min + ((index * 7919) % span);
+    files.push(makeFile(`beam-photo-${String(index + 1).padStart(3, '0')}-${process.pid}.jpg`, size));
+  }
+  return files;
+}
+
 function makeTestFiles() {
+  if (PHOTOS) return makePhotoFiles();
   if (MULTI) {
     return [
       makeFile(`beam-small-${process.pid}.txt`, 1024),
@@ -79,6 +100,22 @@ async function main() {
 
     const contextA = await browserA.newContext({ viewport: { width: 1280, height: 800 } });
     const contextB = await browserB.newContext({ viewport: { width: 1280, height: 800 } });
+    if (FAIL_RTC) {
+      await contextA.addInitScript(() => {
+        RTCPeerConnection.prototype.createOffer = () => Promise.reject(new Error('Simulated blocked WebRTC'));
+      });
+    }
+    if (NO_WRITABLE) {
+      // Mimics Safari/iOS before 26: OPFS exists, but createWritable() is absent.
+      await contextB.addInitScript(() => {
+        if (typeof FileSystemFileHandle !== 'undefined') {
+          Object.defineProperty(FileSystemFileHandle.prototype, 'createWritable', {
+            value: undefined,
+            configurable: true,
+          });
+        }
+      });
+    }
     const pageA = await contextA.newPage();
     const pageB = await contextB.newPage();
 
@@ -87,19 +124,41 @@ async function main() {
     pageA.on('pageerror', (error) => console.log('[A pageerror]', error.message));
     pageB.on('pageerror', (error) => console.log('[B pageerror]', error.message));
 
-    const query = process.env.QUERY ? `&${process.env.QUERY}` : '';
-    await pageA.goto(`http://127.0.0.1:${PORT}/?debug=1${query}`);
+    const query = [process.env.QUERY, RELAY ? 'relay=1' : ''].filter(Boolean).join('&');
+    const extraQuery = query ? `&${query}` : '';
+    await pageA.goto(`http://127.0.0.1:${PORT}/?debug=1${extraQuery}`);
     await pageA.waitForTimeout(700);
     await pageA.screenshot({ path: path.join(SHOTS, '01-home.png'), fullPage: true });
 
-    await pageA.setInputFiles('#fileInput', testFiles.map((file) => file.path));
+    const batchSize = Math.ceil(testFiles.length / BATCHES);
+    const batches = Array.from({ length: BATCHES }, (_, index) => testFiles.slice(index * batchSize, (index + 1) * batchSize))
+      .filter((batch) => batch.length > 0);
+    await pageA.setInputFiles('#fileInput', batches[0].map((file) => file.path));
     await pageA.waitForFunction(() => /^[A-Z2-9]{6}$/.test(document.querySelector('#codeDisplay')?.textContent || ''), null, { timeout: 15000 });
     const code = (await pageA.locator('#codeDisplay').textContent()).trim();
     console.log('room code:', code);
     await pageA.waitForTimeout(700);
     await pageA.screenshot({ path: path.join(SHOTS, '02-sender-room.png'), fullPage: true });
 
-    await pageB.goto(`http://127.0.0.1:${PORT}/?debug=1${query}#${code}`);
+    // Optionally add the rest in batches through the room's "Add more files" box,
+    // the way a phone user works around a slow photo picker.
+    let addedCount = batches[0].length;
+    for (let index = 1; index < batches.length; index += 1) {
+      const [chooser] = await Promise.all([
+        pageA.waitForEvent('filechooser'),
+        pageA.click('#roomDrop'),
+      ]);
+      await chooser.setFiles(batches[index].map((file) => file.path));
+      addedCount += batches[index].length;
+      await pageA.waitForFunction(
+        (expected) => document.querySelectorAll('#fileList .file-row').length === expected,
+        addedCount,
+        { timeout: 15000 },
+      );
+    }
+    if (BATCHES > 1) console.log(`added ${testFiles.length} files in ${BATCHES} batches`);
+
+    await pageB.goto(`http://127.0.0.1:${PORT}/?debug=1${extraQuery}#${code}`);
     await pageA.waitForFunction(() => window.__beam?.state.peerReady === true, null, { timeout: 30000 });
     await pageB.waitForFunction(() => window.__beam?.state.peerReady === true, null, { timeout: 30000 });
     console.log('P2P connected');
@@ -109,6 +168,9 @@ async function main() {
     }, null, { timeout: 15000 }).catch(() => {});
     const pathBadge = await pageA.locator('#pathBadge').textContent().catch(() => '');
     console.log('path badge:', pathBadge);
+    if ((RELAY || FAIL_RTC) && !/Relay/i.test(pathBadge)) {
+      throw new Error(`fallback relay test used the wrong path: ${pathBadge}`);
+    }
     await pageB.waitForTimeout(700);
     await pageB.screenshot({ path: path.join(SHOTS, '03-receiver-room.png'), fullPage: true });
 
@@ -184,6 +246,9 @@ async function main() {
     });
 
     console.log('storage:', result.storageMode);
+    if (EXPECT_STORAGE && result.storageMode !== EXPECT_STORAGE) {
+      throw new Error(`expected storage mode ${EXPECT_STORAGE}, got ${result.storageMode}`);
+    }
     console.log('done meta:', result.doneMeta);
     console.log('wall time:', wallSeconds.toFixed(2), 's');
     console.log('wall speed:', (bytes / 1048576 / wallSeconds).toFixed(1), 'MB/s');
@@ -234,6 +299,25 @@ async function main() {
     await mobilePage.screenshot({ path: path.join(SHOTS, '07-mobile-home.png'), fullPage: true });
     await mobilePage.setInputFiles('#fileInput', testFiles.map((file) => file.path));
     await mobilePage.waitForFunction(() => /^[A-Z2-9]{6}$/.test(document.querySelector('#codeDisplay')?.textContent || ''), null, { timeout: 15000 });
+    const mobileLayout = await mobilePage.evaluate(() => {
+      const list = document.querySelector('#fileList');
+      const actions = document.querySelector('#senderCard .card-actions');
+      return {
+        rows: list.children.length,
+        clientHeight: list.clientHeight,
+        scrollHeight: list.scrollHeight,
+        overflowY: getComputedStyle(list).overflowY,
+        actionsBottom: Math.round(actions.getBoundingClientRect().bottom),
+        viewport: window.innerHeight,
+      };
+    });
+    console.log('mobile sender layout:', JSON.stringify(mobileLayout));
+    if (mobileLayout.rows > 8 && mobileLayout.overflowY !== 'auto') {
+      throw new Error('the sender file list is not constrained for large albums');
+    }
+    if (testFiles.length > 8 && mobileLayout.actionsBottom > mobileLayout.viewport + 240) {
+      throw new Error(`Start transfer is buried off-screen (bottom ${mobileLayout.actionsBottom} vs viewport ${mobileLayout.viewport})`);
+    }
     await mobilePage.waitForTimeout(700);
     await mobilePage.screenshot({ path: path.join(SHOTS, '08-mobile-room.png'), fullPage: true });
     await mobileContext.close();

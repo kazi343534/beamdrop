@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#07090f">
-  <meta name="description" content="Beam sends files directly between devices in your browser. No app, no accounts, no cloud, no size limit.">
+  <meta name="description" content="Beam sends files directly between devices in your browser with QR pairing and encrypted relay fallback. No app, no accounts, no cloud storage.">
   <meta name="beam-signal" content="">
   <title>Beam — send files at LAN speed</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/styles.css?v=2">
+  <link rel="stylesheet" href="/styles.css?v=5">
 </head>
 <body>
   <div class="backdrop" aria-hidden="true">
@@ -37,14 +37,14 @@
       <div class="hero">
         <div class="eyebrow-pill">
           <span class="dot dot-green"></span>
-          Direct peer-to-peer · encrypted
+          Encrypted transfer · direct by default
         </div>
 
         <h1>Send files at<br><span class="gradient">LAN speed.</span></h1>
 
         <p class="lede">
           Move anything between your devices, straight through the browser.
-          No app to install, no account, no upload, no size limit.
+          No app to install, no account, no cloud storage, no size limit.
         </p>
 
         <div class="hero-actions">
@@ -65,6 +65,10 @@
               maxlength="6"
               placeholder="ENTER CODE"
               aria-label="Six character room code">
+            <button class="btn btn-secondary scan-btn" id="btnScanQr" type="button" aria-label="Scan the sender's QR code">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 12h8M12 8v8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Scan QR</span>
+            </button>
             <button class="btn btn-secondary" id="btnJoin" type="button">Connect</button>
           </div>
         </div>
@@ -75,12 +79,15 @@
           </span>
           <span><strong>Drop files here</strong> to start a transfer</span>
         </button>
+        <p class="pick-hint small" id="homePickHint">
+          On iPhone, if picking many photos at once stays on the loading screen, start with about 20 and add the rest inside the room.
+        </p>
 
         <ul class="features" aria-label="Features">
-          <li><span class="tick">✓</span> 10–20 MB/s on Wi-Fi</li>
-          <li><span class="tick">✓</span> End-to-end encrypted</li>
+          <li><span class="tick">✓</span> Fast on Wi-Fi</li>
+          <li><span class="tick">✓</span> Encrypted in transit</li>
           <li><span class="tick">✓</span> Any file, any size</li>
-          <li><span class="tick">✓</span> Works on every OS</li>
+          <li><span class="tick">✓</span> QR code scanning</li>
         </ul>
       </div>
     </section>
@@ -126,9 +133,12 @@
               <span class="drop-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
               </span>
-              <span><strong>Choose files</strong> or drop them here</span>
+              <span><strong>Add more files</strong> or drop them here</span>
               <span class="muted small">Any type · any size · multiple files</span>
             </button>
+            <p class="pick-hint small" id="pickHint">
+              On iPhone, pick about 20 photos at a time and tap <strong>Add more files</strong> for the rest — big selections can stall while iOS prepares them.
+            </p>
             <ul class="file-list" id="fileList"></ul>
             <div class="card-actions">
               <button class="btn btn-primary" id="btnStart" type="button" disabled>Start transfer</button>
@@ -177,7 +187,9 @@
             </div>
             <ul class="file-list" id="doneList"></ul>
             <p class="note hidden" id="storageNote">Files are kept in this browser's private storage until you delete them.</p>
+            <p class="note save-hint hidden" id="saveHint"></p>
             <div class="card-actions">
+              <button class="btn btn-primary hidden" id="btnSaveAll" type="button">Save all</button>
               <button class="btn btn-primary" id="btnNew" type="button">New transfer</button>
               <button class="btn btn-ghost hidden" id="btnClearFiles" type="button">Delete received files</button>
             </div>
@@ -192,15 +204,15 @@
             <p class="muted small" id="inviteHint">Scan this with the other device, or send it the link.</p>
           </div>
           <div class="card side-card">
-            <h3>Direct by design</h3>
+            <h3>Direct by default</h3>
             <p class="muted small">
-              The server only introduces the two devices. Files travel directly between browsers,
-              encrypted with DTLS — never through a cloud.
+              Beam first tries a direct encrypted WebRTC connection. If a firewall or mobile network blocks it,
+              the transfer falls back to an encrypted relay through this server. Nothing is stored in a cloud.
             </p>
             <ul class="mini-facts">
-              <li><span class="dot dot-green"></span> No uploads</li>
-              <li><span class="dot dot-green"></span> No size limit</li>
-              <li><span class="dot dot-green"></span> No account</li>
+              <li><span class="dot dot-green"></span> Direct P2P when possible</li>
+              <li><span class="dot dot-green"></span> Automatic encrypted relay</li>
+              <li><span class="dot dot-green"></span> No account, no cloud storage</li>
             </ul>
           </div>
         </aside>
@@ -216,15 +228,41 @@
   <footer class="footer">
     <span>Beam</span>
     <span class="footer-dot">·</span>
-    <span>Direct P2P file transfer</span>
+    <span>Direct P2P with encrypted relay fallback</span>
     <span class="footer-dot">·</span>
-    <span>No account, no cloud, no tracking</span>
+    <span>No account, no cloud storage, no tracking</span>
   </footer>
+
+  <!-- ── QR scanner ────────────────────────────────────────── -->
+  <div class="modal hidden" id="scanModal" role="dialog" aria-modal="true" aria-labelledby="scanTitle" aria-describedby="scanHelp">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <div class="eyebrow">Join a room</div>
+          <h3 id="scanTitle">Scan sender’s QR code</h3>
+        </div>
+        <button class="modal-close" id="btnScanClose" type="button" aria-label="Close scanner">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div class="scanner" id="scannerBox">
+        <video id="scanVideo" playsinline muted autoplay></video>
+        <div class="scanner-frame" aria-hidden="true"></div>
+        <div class="scanner-status" id="scanStatus" role="status">Starting camera…</div>
+      </div>
+      <p class="scanner-help" id="scanHelp">Point your rear camera at the QR code on the sender’s screen. The room code is detected automatically. Camera access is only used while this scanner is open.</p>
+      <div class="modal-actions">
+        <button class="btn btn-secondary btn-sm hidden" id="btnScanSwitch" type="button">Switch camera</button>
+        <button class="btn btn-ghost btn-sm" id="btnScanManual" type="button">Enter code instead</button>
+      </div>
+    </div>
+  </div>
 
   <input id="fileInput" type="file" multiple hidden>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="/vendor/qrcode.js" defer></script>
-  <script src="/app.js?v=2" type="module"></script>
+  <script src="/vendor/jsqr.js" defer></script>
+  <script src="/app.js?v=5" type="module"></script>
 </body>
 </html>

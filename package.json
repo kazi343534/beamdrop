@@ -8,7 +8,12 @@
     "start": "node server.js",
     "dev": "node server.js",
     "test:e2e": "node scripts/e2e.mjs",
-    "test:e2e:multi": "MULTI=1 SIZE_MB=10 node scripts/e2e.mjs"
+    "test:e2e:multi": "MULTI=1 SIZE_MB=10 node scripts/e2e.mjs",
+    "test:e2e:relay": "RELAY=1 SIZE_MB=10 node scripts/e2e.mjs",
+    "test:e2e:fallback": "FAIL_RTC=1 SIZE_MB=5 node scripts/e2e.mjs",
+    "test:e2e:photos": "PHOTOS=200 DONE_TIMEOUT=240000 node scripts/e2e.mjs",
+    "test:e2e:photos-sync": "PHOTOS=200 NO_WRITABLE=1 EXPECT_STORAGE=opfs-sync DONE_TIMEOUT=240000 node scripts/e2e.mjs",
+    "test:features": "node scripts/e2e-features.mjs"
   },
   "engines": {
     "node": ">=18"
@@ -27,6 +32,7 @@
     "ws": "^8.23.1"
   },
   "devDependencies": {
+    "jsqr": "^1.4.0",
     "playwright-core": "^1.65.1",
     "qrcode-generator": "^2.0.4"
   }

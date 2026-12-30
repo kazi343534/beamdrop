@@ -1,0 +1,17 @@
+# Render Blueprint: deploy Beam as a free Node web service with HTTPS and WebSockets.
+# One-click deploy: https://render.com/deploy?repo=https://github.com/kazi343534/beamdrop
+services:
+  - type: web
+    name: beamdrop
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_VERSION
+        value: 22.11.0
+      - key: NODE_ENV
+        value: production

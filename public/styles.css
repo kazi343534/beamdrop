@@ -517,6 +517,24 @@ body {
   height: 17px;
 }
 
+.pick-hint {
+  display: none;
+  margin: 10px 2px 0;
+  color: var(--muted-2);
+  line-height: 1.55;
+}
+
+.pick-hint strong {
+  color: #c5cfe6;
+  font-weight: 600;
+}
+
+@media (pointer: coarse) {
+  .pick-hint {
+    display: block;
+  }
+}
+
 /* ── Room layout ──────────────────────────────────────────── */
 
 .room-view {
@@ -825,10 +843,30 @@ body {
 
 .file-list {
   margin: 0;
-  padding: 0;
+  padding: 0 4px 0 0;
   list-style: none;
   display: grid;
   gap: 7px;
+  align-content: start;
+  /* Keep Start / Accept / Save actions reachable when an album has 200 rows. */
+  max-height: min(44vh, 360px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.3) transparent;
+}
+
+.file-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.file-list::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.26);
+  border-radius: 99px;
+}
+
+.file-list::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .file-list:empty {
@@ -952,6 +990,18 @@ body {
   border-color: rgba(109, 139, 255, 0.5);
 }
 
+.save-hint {
+  margin-bottom: 0;
+  background: rgba(109, 139, 255, 0.07);
+  border-color: rgba(109, 139, 255, 0.16);
+  color: #b7c3e7;
+}
+
+.file-action:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 /* ── Progress ─────────────────────────────────────────────── */
 
 .bar {
@@ -1039,6 +1089,182 @@ body {
 #inviteHint {
   margin-top: 10px;
   text-align: center;
+}
+
+/* ── QR scanner ───────────────────────────────────────────── */
+
+.scan-btn {
+  padding-inline: 12px;
+}
+
+.scan-btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+body.modal-open {
+  overflow: hidden;
+}
+
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: rgba(2, 5, 12, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  animation: fadeIn 0.18s ease both;
+}
+
+.modal-card {
+  width: min(460px, 100%);
+  max-height: calc(100svh - 36px);
+  overflow: auto;
+  padding: 20px;
+  border: 1px solid var(--stroke-strong);
+  border-radius: 22px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.045), transparent 40%),
+    #0d1220;
+  box-shadow: 0 30px 90px -22px rgba(0, 0, 0, 0.95), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  animation: rise 0.25s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.modal-head h3 {
+  margin: 5px 0 0;
+  font-size: 21px;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  font-weight: 680;
+}
+
+.modal-close {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--stroke);
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s, border-color 0.2s;
+}
+
+.modal-close:hover {
+  color: var(--text);
+  border-color: var(--stroke-strong);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.modal-close:focus-visible,
+.scanner-status:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.modal-close svg {
+  width: 18px;
+  height: 18px;
+}
+
+.scanner {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  max-height: min(58svh, 360px);
+  width: 100%;
+  border-radius: 17px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  background:
+    radial-gradient(circle at 50% 45%, rgba(109, 139, 255, 0.12), transparent 66%),
+    #03050b;
+  overflow: hidden;
+}
+
+.scanner video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+
+.scanner video.is-live {
+  opacity: 1;
+}
+
+.scanner-frame {
+  position: absolute;
+  inset: 16%;
+  border-radius: 18px;
+  border: 2px solid rgba(255, 255, 255, 0.82);
+  box-shadow: 0 0 0 999px rgba(2, 5, 12, 0.28), 0 0 24px rgba(109, 139, 255, 0.35);
+  pointer-events: none;
+}
+
+.scanner-frame::after {
+  content: "";
+  position: absolute;
+  left: 7%;
+  right: 7%;
+  top: 8%;
+  height: 2px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, transparent, #b8c7ff 20%, #7de8c3 80%, transparent);
+  box-shadow: 0 0 16px rgba(125, 232, 195, 0.85);
+  animation: scanline 2.1s ease-in-out infinite alternate;
+}
+
+.scanner-status {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 10px;
+  background: rgba(7, 10, 18, 0.84);
+  color: #d8e0f2;
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: center;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.scanner-status.is-error {
+  border-color: rgba(255, 116, 128, 0.35);
+  background: rgba(45, 18, 26, 0.9);
+  color: #ffd5d9;
+}
+
+.scanner-help {
+  margin: 13px 2px 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 15px;
+  flex-wrap: wrap;
 }
 
 .mini-facts {
@@ -1206,6 +1432,24 @@ body {
   }
 }
 
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes scanline {
+  from {
+    top: 8%;
+  }
+  to {
+    top: 92%;
+  }
+}
+
 /* ── Responsive ───────────────────────────────────────────── */
 
 @media (max-width: 920px) {
@@ -1259,6 +1503,44 @@ body {
     flex: 1;
     width: auto;
     min-width: 0;
+    padding-left: 10px;
+    letter-spacing: 0.12em;
+  }
+
+  .join-box .btn {
+    padding-inline: 11px;
+    font-size: 13px;
+  }
+
+  .join-box .scan-btn svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .modal {
+    padding: 12px;
+  }
+
+  .modal-card {
+    padding: 17px;
+    border-radius: 19px;
+  }
+
+  .scanner {
+    aspect-ratio: 3 / 4;
+    max-height: 56svh;
+  }
+
+  .modal-actions {
+    justify-content: stretch;
+  }
+
+  .modal-actions .btn {
+    flex: 1;
+  }
+
+  .file-action {
+    padding: 7px 10px;
   }
 
   .room-view {
@@ -1296,6 +1578,10 @@ body {
   .card {
     padding: 16px;
     border-radius: 17px;
+  }
+
+  .file-list {
+    max-height: min(32vh, 260px);
   }
 
   .file-row {
