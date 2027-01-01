@@ -684,8 +684,9 @@ body {
   padding-top: 13px;
   border-top: 1px solid rgba(148, 163, 184, 0.1);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 9px;
+  gap: 7px 9px;
   font-size: 12.5px;
   color: var(--muted);
   min-height: 20px;
@@ -723,6 +724,34 @@ body {
   background: rgba(255, 255, 255, 0.045);
   border: 1px solid rgba(148, 163, 184, 0.1);
   font-variant-numeric: tabular-nums;
+}
+
+.e2e-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 7px;
+  color: #9df0cc;
+  background: rgba(67, 230, 160, 0.08);
+  border: 1px solid rgba(67, 230, 160, 0.2);
+  white-space: nowrap;
+}
+
+.e2e-badge svg {
+  width: 10px;
+  height: 10px;
+}
+
+.e2e-badge svg * {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .path-badge {
@@ -1063,6 +1092,59 @@ body {
 .side-card p {
   margin: 0;
   line-height: 1.55;
+}
+
+.e2e-card h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.e2e-card h3 svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--green);
+}
+
+.e2e-card h3 svg * {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.security {
+  margin-top: 12px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: rgba(67, 230, 160, 0.06);
+  border: 1px solid rgba(67, 230, 160, 0.16);
+}
+
+.security-label {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+}
+
+.security-code {
+  display: block;
+  margin: 4px 0 6px;
+  font-family: var(--mono);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  color: #9df0cc;
+  user-select: all;
+}
+
+.security p {
+  margin: 0;
 }
 
 .qr {

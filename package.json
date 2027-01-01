@@ -2,7 +2,7 @@
   "name": "beamdrop",
   "version": "0.1.0",
   "private": true,
-  "description": "Beam — browser-to-browser file transfer at LAN speed over WebRTC",
+  "description": "Beam — end-to-end encrypted browser-to-browser file transfer at LAN speed over WebRTC",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
@@ -13,7 +13,8 @@
     "test:e2e:fallback": "FAIL_RTC=1 SIZE_MB=5 node scripts/e2e.mjs",
     "test:e2e:photos": "PHOTOS=200 DONE_TIMEOUT=240000 node scripts/e2e.mjs",
     "test:e2e:photos-sync": "PHOTOS=200 NO_WRITABLE=1 EXPECT_STORAGE=opfs-sync DONE_TIMEOUT=240000 node scripts/e2e.mjs",
-    "test:features": "node scripts/e2e-features.mjs"
+    "test:features": "node scripts/e2e-features.mjs",
+    "test:e2e:crypto": "node scripts/e2e-crypto.mjs"
   },
   "engines": {
     "node": ">=18"
@@ -25,7 +26,10 @@
     "file-sharing",
     "datachannel",
     "opfs",
-    "no-upload"
+    "no-upload",
+    "end-to-end-encryption",
+    "aes-gcm",
+    "ecdh"
   ],
   "license": "MIT",
   "dependencies": {

@@ -24,9 +24,24 @@ const RTC_CONFIG = {
   bundlePolicy: 'max-bundle',
 };
 
-const PROTOCOL = 2;
-const FRAME_MAGIC = [0x42, 0x4d, 0x32, 0x01]; // "BM2" + version 1
+const PROTOCOL = 3;
+const FRAME_MAGIC = [0x42, 0x4d, 0x32, 0x01]; // "BM2" + version 1 (inside the encrypted payload)
 const FRAME_HEADER = 24;
+const E2E_VERSION = 1;
+const E2E_ALG = 'ECDH-P256-AES-256-GCM';
+const E2E_NONCE = 12;
+const E2E_TAG = 16;
+const E2E_OVERHEAD = E2E_NONCE + E2E_TAG;
+const E2E_AAD_DATA = new TextEncoder().encode('beam/e2e/v1 data');
+const E2E_AAD_CTRL = new TextEncoder().encode('beam/e2e/v1 control');
+const E2E_INFO_S2R = 'beam/e2e/v1 key sender-to-receiver';
+const E2E_INFO_R2S = 'beam/e2e/v1 key receiver-to-sender';
+const E2E_INFO_SAFETY = 'beam/e2e/v1 safety code';
+const SAFETY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const PLAINTEXT_CTRL_TYPES = new Set([
+  'ready', 'accept', 'decline', 'credit', 'manifest', 'file-start', 'file-done',
+  'file-received', 'all-done', 'transfer-complete', 'cancel', 'error',
+]);
 const RTC_FALLBACK_MS = 8000;
 const ACCEPT_TIMEOUT_MS = 2 * 60 * 1000;
 const COMPLETE_TIMEOUT_MS = 60 * 1000;
@@ -79,6 +94,9 @@ const ui = {
   statusText: $('statusText'),
   speedText: $('speedText'),
   pathBadge: $('pathBadge'),
+  e2eBadge: $('e2eBadge'),
+  securityWrap: $('securityWrap'),
+  securityCode: $('securityCode'),
   btnLeave: $('btnLeave'),
   senderCard: $('senderCard'),
   filesMeta: $('filesMeta'),
@@ -128,6 +146,8 @@ const state = {
   data: null,
   channels: { ctrl: false, data: false },
   transport: null, // 'webrtc' | 'relay'
+  e2e: null, // per-connection end-to-end encryption session
+  pendingEckey: null, // peer public key that arrived before our E2E session existed
   relayWs: null,
   relayRequested: false,
   relayRetries: 0,
@@ -190,6 +210,17 @@ function init() {
     ui.btnJoin.disabled = true;
   }
 
+  if (!hasWebCrypto()) {
+    // Transfers fail closed without the Web Crypto API: never send plaintext.
+    toast('End-to-end encryption needs HTTPS in a modern browser. Open Beam over HTTPS.', 'error');
+    ui.btnSendFiles.disabled = true;
+    ui.btnJoin.disabled = true;
+    ui.btnScanQr.disabled = true;
+    ui.homeDrop.disabled = true;
+    ui.codeInput.disabled = true;
+    log('WebCrypto unavailable — encrypted transfers disabled');
+  }
+
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && state.transfer.active) acquireWakeLock();
   });
@@ -203,7 +234,11 @@ function init() {
   if (state.debug) {
     // Applies tuning overrides from the query string (?chunk=128&hw=4&read=2&mem=1).
     const number = (key, min, max) => {
-      const value = Number(QUERY.get(key));
+      // Absent parameters must stay null: Number(null) is 0, which would
+      // silently pin every tuning value to its minimum during debug runs.
+      const raw = QUERY.get(key);
+      if (raw === null || raw.trim() === '') return null;
+      const value = Number(raw);
       return Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : null;
     };
     const chunk = number('chunk', 16, 256);
@@ -424,6 +459,7 @@ function enterRoom(role) {
 
 async function createRoom() {
   if (state.transfer.active) return;
+  if (!requireCrypto()) return;
   enterRoom('sender');
   state.code = '';
   ui.codeDisplay.textContent = '······';
@@ -445,6 +481,7 @@ async function joinRoom(rawCode) {
     return;
   }
   if (state.transfer.active) return;
+  if (!requireCrypto()) return;
 
   state.code = code;
   enterRoom('receiver');
@@ -598,6 +635,7 @@ function renderSelectedFiles() {
 function updateStartState() {
   const canStart = state.role === 'sender'
     && state.peerReady
+    && Boolean(state.e2e?.ready)
     && state.files.length > 0
     && !state.transfer.active
     && !state.sendFinished;
@@ -861,6 +899,414 @@ function handleScanValue(value) {
   ui.codeInput.value = code;
   toast(`QR scanned — joining room ${code}`, 'ok');
   joinRoom(code);
+}
+
+// ── End-to-end encryption ─────────────────────────────────────────────────
+//
+// Both browsers generate an ephemeral ECDH P-256 key pair for each transport
+// session and exchange the public keys through the room. The shared secret is
+// run through HKDF-SHA-256 (salted with a hash of both public keys) to derive
+// two directional AES-256-GCM keys plus a short security code that users can
+// compare out-of-band. Every control message and every file frame is encrypted
+// and authenticated with a unique nonce before it reaches either transport, so
+// the direct path is double-encrypted (on top of WebRTC DTLS) and the relay
+// only ever forwards ciphertext.
+
+function hasWebCrypto() {
+  return Boolean(globalThis.crypto?.subtle);
+}
+
+function requireCrypto() {
+  if (hasWebCrypto()) return true;
+  toast('End-to-end encryption needs HTTPS in a modern browser. Open Beam over HTTPS.', 'error');
+  return false;
+}
+
+function bytesToB64(bytes) {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(index, index + chunk));
+  }
+  return btoa(binary);
+}
+
+function b64ToBytes(text) {
+  if (typeof text !== 'string') throw new Error('Expected base64 text.');
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+async function sha256Bytes(data) {
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+}
+
+async function hmacSha256(keyBytes, data) {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    keyBytes,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  return new Uint8Array(await crypto.subtle.sign('HMAC', key, data));
+}
+
+// One-block HKDF-SHA-256 (Extract + Expand) for a single 256-bit output.
+async function hkdfSha256(ikm, salt, info) {
+  const prk = await hmacSha256(salt, ikm);
+  const infoBytes = new TextEncoder().encode(info);
+  const input = new Uint8Array(infoBytes.length + 1);
+  input.set(infoBytes);
+  input[infoBytes.length] = 1;
+  return hmacSha256(prk, input);
+}
+
+function resetE2E() {
+  const session = state.e2e;
+  state.e2e = null;
+  state.pendingEckey = null;
+  if (session) {
+    session.inbox.length = 0;
+    session.ready = false;
+    session.failed = true;
+  }
+  ui.e2eBadge?.classList.add('hidden');
+  ui.securityWrap?.classList.add('hidden');
+  if (ui.securityCode) ui.securityCode.textContent = '······';
+}
+
+function failEncryptionSetup(session, error) {
+  if (state.e2e !== session) return;
+  session.failed = true;
+  session.deriving = false;
+  log('encryption setup failed: ' + (error?.message || error));
+  setStatus('Encryption setup failed', 'error');
+  setRoomHint('Could not set up end-to-end encryption with the other device. Reload both pages and try again.');
+  toast('Could not set up end-to-end encryption.', 'error');
+  updateStartState();
+}
+
+function startE2E() {
+  if (!hasWebCrypto()) return;
+  // The other side's public key can arrive on the control channel before our
+  // data channel finishes opening (so before this function has run). Keep it
+  // across the reset and feed it into the new session.
+  const earlyKey = state.pendingEckey;
+  state.pendingEckey = null;
+  resetE2E();
+  const session = {
+    version: E2E_VERSION,
+    ready: false,
+    failed: false,
+    keyPair: null,
+    publicRaw: null,
+    remoteRaw: null,
+    deriving: false,
+    sendKey: null,
+    recvKey: null,
+    safetyCode: '',
+    sendPrefix: null,
+    sendCounter: 0n,
+    sendChain: Promise.resolve(),
+    inbox: [],
+    processing: false,
+  };
+  state.e2e = session;
+  if (earlyKey) onRemoteE2EKey(earlyKey);
+  log('end-to-end encryption: generating key pair');
+
+  (async () => {
+    try {
+      // The public key is always exportable; the private key stays non-extractable.
+      const pair = await crypto.subtle.generateKey(
+        { name: 'ECDH', namedCurve: 'P-256' },
+        false,
+        ['deriveBits'],
+      );
+      const publicRaw = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+      if (state.e2e !== session) return;
+      session.keyPair = pair;
+      session.publicRaw = publicRaw;
+      sendPlainCtrl({ t: 'eckey', v: PROTOCOL, alg: E2E_ALG, key: bytesToB64(publicRaw) });
+      if (session.remoteRaw) maybeDeriveE2E(session);
+    } catch (error) {
+      failEncryptionSetup(session, error);
+    }
+  })();
+}
+
+function onRemoteE2EKey(message) {
+  const session = state.e2e;
+  if (!session) {
+    if (!state.pendingEckey) {
+      state.pendingEckey = message;
+      log('buffered early key exchange');
+    }
+    return;
+  }
+  if (session.failed) return;
+  if (session.remoteRaw) {
+    log('duplicate key exchange ignored');
+    return;
+  }
+  if (Number(message.v) !== PROTOCOL || message.alg !== E2E_ALG) {
+    const text = 'The other device has an incompatible app version. Reload both pages and try again.';
+    setStatus('Version mismatch', 'error');
+    setRoomHint(text);
+    toast(text, 'error');
+    sendPlainCtrl({ t: 'error', message: text });
+    return;
+  }
+  let raw = null;
+  try {
+    raw = b64ToBytes(message.key);
+  } catch {}
+  if (!raw || raw.byteLength !== 65 || raw[0] !== 0x04) {
+    log('ignored invalid peer public key');
+    return;
+  }
+  session.remoteRaw = raw;
+  maybeDeriveE2E(session);
+}
+
+function maybeDeriveE2E(session) {
+  if (state.e2e !== session || session.ready || session.deriving || session.failed) return;
+  if (!session.publicRaw || !session.remoteRaw || !session.keyPair) return;
+  deriveE2E(session);
+}
+
+async function deriveE2E(session) {
+  session.deriving = true;
+  try {
+    const remoteKey = await crypto.subtle.importKey(
+      'raw',
+      session.remoteRaw,
+      { name: 'ECDH', namedCurve: 'P-256' },
+      false,
+      [],
+    );
+    const shared = await crypto.subtle.deriveBits(
+      { name: 'ECDH', public: remoteKey },
+      session.keyPair.privateKey,
+      256,
+    );
+    const ikm = new Uint8Array(shared);
+    const senderRaw = state.role === 'sender' ? session.publicRaw : session.remoteRaw;
+    const receiverRaw = state.role === 'sender' ? session.remoteRaw : session.publicRaw;
+    const transcript = new Uint8Array(senderRaw.byteLength + receiverRaw.byteLength);
+    transcript.set(senderRaw, 0);
+    transcript.set(receiverRaw, senderRaw.byteLength);
+    const salt = await sha256Bytes(transcript);
+    const [rawS2R, rawR2S, safetyBytes] = await Promise.all([
+      hkdfSha256(ikm, salt, E2E_INFO_S2R),
+      hkdfSha256(ikm, salt, E2E_INFO_R2S),
+      hkdfSha256(ikm, salt, E2E_INFO_SAFETY),
+    ]);
+    const [keyS2R, keyR2S] = await Promise.all([
+      crypto.subtle.importKey('raw', rawS2R, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']),
+      crypto.subtle.importKey('raw', rawR2S, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']),
+    ]);
+    if (state.e2e !== session) return;
+
+    const sender = state.role === 'sender';
+    session.sendKey = sender ? keyS2R : keyR2S;
+    session.recvKey = sender ? keyR2S : keyS2R;
+    session.sendPrefix = crypto.getRandomValues(new Uint8Array(4));
+    session.sendCounter = 0n;
+    let code = '';
+    for (let index = 0; index < 6; index += 1) {
+      code += SAFETY_ALPHABET[safetyBytes[index] & 31];
+    }
+    session.safetyCode = code;
+    session.deriving = false;
+    session.ready = true;
+    onE2EReady(session);
+  } catch (error) {
+    failEncryptionSetup(session, error);
+  }
+}
+
+function onE2EReady(session) {
+  if (state.e2e !== session) return;
+  ui.e2eBadge?.classList.remove('hidden');
+  if (ui.securityCode) ui.securityCode.textContent = session.safetyCode;
+  ui.securityWrap?.classList.remove('hidden');
+  log('end-to-end encryption ready');
+  updateStartState();
+  drainE2EInbox(session);
+  if (state.role === 'receiver') sendCtrl({ t: 'ready' });
+}
+
+function nextSendNonce(session) {
+  const nonce = new Uint8Array(E2E_NONCE);
+  nonce.set(session.sendPrefix, 0);
+  new DataView(nonce.buffer).setBigUint64(4, session.sendCounter, true);
+  session.sendCounter += 1n;
+  return nonce;
+}
+
+async function encryptBytes(session, key, aad, bytes) {
+  const nonce = nextSendNonce(session);
+  const cipher = new Uint8Array(await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: nonce, additionalData: aad, tagLength: 128 },
+    key,
+    bytes,
+  ));
+  const wire = new Uint8Array(nonce.byteLength + cipher.byteLength);
+  wire.set(nonce, 0);
+  wire.set(cipher, nonce.byteLength);
+  return wire;
+}
+
+function onWireCtrl(raw) {
+  if (typeof raw !== 'string') return;
+  let message;
+  try {
+    message = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  if (!message || typeof message.t !== 'string') return;
+
+  if (message.t === 'eckey') {
+    onRemoteE2EKey(message);
+    return;
+  }
+  if (message.t === 'enc') {
+    enqueueEncrypted('ctrl', message);
+    return;
+  }
+  if (PLAINTEXT_CTRL_TYPES.has(message.t)) {
+    // Only an older cached client sends plaintext protocol messages.
+    log(`ignored unencrypted control message: ${message.t}`);
+    // Never answer a plaintext error with another error (that could ping-pong).
+    if (message.t !== 'error') {
+      sendPlainCtrl({
+        t: 'error',
+        message: 'The other device is using an older Beam version. Reload both pages and try again.',
+      });
+    }
+  }
+}
+
+function onWireBinary(buffer) {
+  enqueueEncrypted('data', buffer);
+}
+
+function enqueueEncrypted(kind, payload) {
+  const session = state.e2e;
+  if (!session || session.failed) {
+    log('encrypted frame ignored: no encryption session');
+    return;
+  }
+  session.inbox.push({ kind, payload });
+  drainE2EInbox(session);
+}
+
+async function drainE2EInbox(session) {
+  if (!session.ready || session.processing || state.e2e !== session) return;
+  session.processing = true;
+  try {
+    while (state.e2e === session && session.ready && session.inbox.length) {
+      const item = session.inbox.shift();
+      try {
+        if (item.kind === 'ctrl') await decryptControlEnvelope(session, item.payload);
+        else await decryptDataFrame(session, item.payload);
+      } catch (error) {
+        log('encrypted frame handling failed: ' + (error?.message || error));
+      }
+    }
+  } finally {
+    session.processing = false;
+    if (state.e2e === session && session.ready && session.inbox.length) drainE2EInbox(session);
+  }
+}
+
+async function decryptControlEnvelope(session, message) {
+  if (state.e2e !== session || !session.ready) return;
+  if (typeof message.n !== 'string' || typeof message.d !== 'string') {
+    log('ignored malformed encrypted control message');
+    return;
+  }
+  let nonce;
+  let cipher;
+  try {
+    nonce = b64ToBytes(message.n);
+    cipher = b64ToBytes(message.d);
+  } catch {
+    log('ignored malformed encrypted control message');
+    return;
+  }
+  if (nonce.byteLength !== E2E_NONCE || cipher.byteLength < E2E_TAG) {
+    log('ignored malformed encrypted control message');
+    return;
+  }
+  let plain;
+  try {
+    plain = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: nonce, additionalData: E2E_AAD_CTRL, tagLength: 128 },
+      session.recvKey,
+      cipher,
+    );
+  } catch (error) {
+    log('encrypted control message failed authentication');
+    onEncryptedControlFailed();
+    return;
+  }
+  if (state.e2e !== session) return;
+  let inner;
+  try {
+    inner = JSON.parse(new TextDecoder().decode(plain));
+  } catch {
+    log('ignored undecodable control message');
+    return;
+  }
+  if (!inner || typeof inner.t !== 'string') return;
+  onCtrlMessage(inner);
+}
+
+function onEncryptedControlFailed() {
+  if (!state.transfer.active) return;
+  const text = 'An encrypted control message failed authentication. The connection may have been tampered with.';
+  if (state.role === 'sender') {
+    const session = state.send;
+    if (session) sendCtrl({ t: 'cancel', transferId: session.transferId, reason: text });
+    abortSend(text);
+  } else if (state.recv) {
+    failReceiveProtocol(state.recv, text);
+  }
+}
+
+async function decryptDataFrame(session, buffer) {
+  if (state.e2e !== session || !session.ready) return;
+  const recv = state.recv;
+  if (!recv || !state.transfer.active || recv.finished) return;
+  if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < E2E_OVERHEAD + FRAME_HEADER) {
+    failReceiveProtocol(recv, 'Received a malformed encrypted data frame.');
+    return;
+  }
+  const nonce = new Uint8Array(buffer, 0, E2E_NONCE);
+  const cipher = new Uint8Array(buffer, E2E_NONCE);
+  let plain;
+  try {
+    plain = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: nonce, additionalData: E2E_AAD_DATA, tagLength: 128 },
+      session.recvKey,
+      cipher,
+    );
+  } catch (error) {
+    log('encrypted data frame failed authentication');
+    failReceiveProtocol(recv, 'An encrypted data frame failed authentication. The transfer was tampered with or corrupted.');
+    return;
+  }
+  if (state.e2e !== session) return;
+  if (state.recv !== recv || recv.finished || !state.transfer.active) return;
+  onBinaryChunk(plain);
 }
 
 // ── Signaling ─────────────────────────────────────────────────────────────
@@ -1144,7 +1590,7 @@ function attachCtrl(channel) {
     maybePeerReady();
   };
   channel.onmessage = (event) => {
-    if (state.ctrl === channel) onCtrlMessage(event.data);
+    if (state.ctrl === channel) onWireCtrl(event.data);
   };
   channel.onclose = () => {
     if (state.ctrl !== channel) return;
@@ -1163,7 +1609,7 @@ function attachData(channel) {
     maybePeerReady();
   };
   channel.onmessage = (event) => {
-    if (state.data === channel) onBinaryChunk(event.data);
+    if (state.data === channel) onWireBinary(event.data);
   };
   channel.onclose = () => {
     if (state.data !== channel) return;
@@ -1194,7 +1640,7 @@ function maybePeerReady() {
     ? 'Add files if you need to, then start the transfer.'
     : 'Connected. Waiting for the sender to offer files…');
   updateStartState();
-  if (state.role === 'receiver') sendCtrl({ t: 'ready' });
+  startE2E();
   checkConnectionPath(true);
 }
 
@@ -1204,6 +1650,7 @@ function closePeerConnection() {
   state.ctrl = null;
   state.data = null;
   state.channels = { ctrl: false, data: false };
+  resetE2E();
   if (pc) {
     pc.onicecandidate = null;
     pc.onconnectionstatechange = null;
@@ -1308,7 +1755,7 @@ function requestRelay(reason) {
   updateStartState();
   setStatus('Direct link blocked — starting relay…', 'wait');
   ui.roomTitle.textContent = 'Connecting through relay';
-  setRoomHint('A direct peer-to-peer path is not available, so Beam is falling back to its encrypted relay.');
+  setRoomHint('A direct peer-to-peer path is not available, so Beam is falling back to its end-to-end encrypted relay.');
   wsSend({ t: 'relay', action: 'request' });
   state.relayStartTimer = setTimeout(() => {
     state.relayStartTimer = null;
@@ -1334,7 +1781,7 @@ function startRelayFallback() {
   updateStartState();
   setStatus('Connecting through relay…', 'wait');
   ui.roomTitle.textContent = 'Connecting through relay';
-  setRoomHint('Opening an encrypted WebSocket relay because a direct connection was not possible.');
+  setRoomHint('Opening the end-to-end encrypted relay because a direct connection was not possible.');
 
   let ws;
   try {
@@ -1358,13 +1805,10 @@ function startRelayFallback() {
     if (state.relayWs !== ws || state.resetting) return;
     const data = event.data;
     if (typeof data === 'string') {
-      let message;
+      let message = null;
       try {
         message = JSON.parse(data);
-      } catch {
-        onCtrlMessage(data);
-        return;
-      }
+      } catch {}
       if (message?.t === '_relay-ready') {
         activateRelay();
         return;
@@ -1373,12 +1817,12 @@ function startRelayFallback() {
         onRelayPeerLeft();
         return;
       }
-      onCtrlMessage(data);
+      onWireCtrl(data);
     } else if (data instanceof ArrayBuffer) {
-      onBinaryChunk(data);
+      onWireBinary(data);
     } else if (data instanceof Blob) {
       data.arrayBuffer().then((buffer) => {
-        if (state.relayWs === ws && !state.resetting) onBinaryChunk(buffer);
+        if (state.relayWs === ws && !state.resetting) onWireBinary(buffer);
       }).catch(() => {});
     }
   };
@@ -1391,6 +1835,7 @@ function startRelayFallback() {
       state.transport = null;
       state.peerReady = false;
       state.channels = { ctrl: false, data: false };
+      resetE2E();
       updateStartState();
     }
     if (state.resetting) return;
@@ -1424,11 +1869,11 @@ function activateRelay() {
   setStatus('Connected — encrypted relay', 'ok');
   ui.roomTitle.textContent = state.role === 'sender' ? 'Receiver connected' : 'Connected to sender';
   ui.roomHint.textContent = state.role === 'sender'
-    ? 'Direct connection was blocked, so the transfer will relay through Beam’s server. Add files and start when ready.'
-    : 'Direct connection was blocked, so the transfer will relay through Beam’s server. Waiting for the sender’s offer…';
+    ? 'Direct connection was blocked, so files relay through Beam’s server — still end-to-end encrypted. Add files and start when ready.'
+    : 'Direct connection was blocked, so files relay through Beam’s server — still end-to-end encrypted. Waiting for the sender’s offer…';
   setPath({ kind: 'relay', rtt: null, localType: 'relay', remoteType: 'relay' });
   updateStartState();
-  if (state.role === 'receiver') sendCtrl({ t: 'ready' });
+  startE2E();
 }
 
 function onRelayPeerLeft() {
@@ -1469,6 +1914,7 @@ function scheduleRelayRetry(delay) {
 function closeRelayConnection() {
   const ws = state.relayWs;
   state.relayWs = null;
+  resetE2E();
   if (ws) {
     ws.onopen = null;
     ws.onmessage = null;
@@ -1499,11 +1945,11 @@ function handleTransportLost(reason) {
   }
 }
 
-function sendCtrl(message) {
+function sendRawText(text) {
   if (state.transport === 'relay') {
     if (state.relayWs?.readyState === WebSocket.OPEN) {
       try {
-        state.relayWs.send(JSON.stringify(message));
+        state.relayWs.send(text);
       } catch (error) {
         log('relay control send failed: ' + error.message);
       }
@@ -1512,11 +1958,39 @@ function sendCtrl(message) {
   }
   if (state.ctrl?.readyState === 'open') {
     try {
-      state.ctrl.send(JSON.stringify(message));
+      state.ctrl.send(text);
     } catch (error) {
       log('control send failed: ' + error.message);
     }
   }
+}
+
+// Only the public key for the handshake and incompatibility notices go out in
+// the clear. Everything else between the peers is sealed in an "enc" envelope.
+function sendPlainCtrl(message) {
+  sendRawText(JSON.stringify(message));
+}
+
+function sendCtrl(message) {
+  const session = state.e2e;
+  if (!session?.ready) {
+    log(`control message dropped before encryption was ready: ${message?.t}`);
+    return Promise.resolve();
+  }
+  session.sendChain = session.sendChain
+    .then(async () => {
+      if (state.e2e !== session || !session.ready) return;
+      const plain = new TextEncoder().encode(JSON.stringify(message));
+      const wire = await encryptBytes(session, session.sendKey, E2E_AAD_CTRL, plain);
+      if (state.e2e !== session || !session.ready) return;
+      sendRawText(JSON.stringify({
+        t: 'enc',
+        n: bytesToB64(wire.subarray(0, E2E_NONCE)),
+        d: bytesToB64(wire.subarray(E2E_NONCE)),
+      }));
+    })
+    .catch((error) => log('control encryption failed: ' + (error?.message || error)));
+  return session.sendChain;
 }
 
 function sendDataFrame(frame) {
@@ -1537,13 +2011,7 @@ function currentTransferId() {
   return state.send?.transferId || state.recv?.transferId || state.manifest?.transferId || null;
 }
 
-function onCtrlMessage(raw) {
-  let message;
-  try {
-    message = JSON.parse(raw);
-  } catch {
-    return;
-  }
+function onCtrlMessage(message) {
   if (!message || typeof message.t !== 'string') return;
 
   switch (message.t) {
@@ -1641,7 +2109,7 @@ function makeTransferId() {
 
 async function startSend() {
   if (ui.btnStart.disabled || state.transfer.active) return;
-  if (!state.peerReady || !state.files.length) return;
+  if (!state.peerReady || !state.e2e?.ready || !state.files.length) return;
 
   const files = [...state.files];
   const total = files.reduce((sum, file) => sum + file.size, 0);
@@ -1721,8 +2189,8 @@ async function startSend() {
     ui.progressTitle.textContent = 'Sending';
     setStatus(viaRelay ? 'Sending — encrypted relay' : 'Sending — direct P2P', 'ok');
     setRoomHint(viaRelay
-      ? 'Files are relaying through the Beam server over an encrypted WebSocket. Keep this tab open.'
-      : 'Files are streaming straight to the other device. Keep this tab open.');
+      ? 'Files are end-to-end encrypted and relayed through the Beam server, which only sees ciphertext. Keep this tab open.'
+      : 'Files are end-to-end encrypted and streaming straight to the other device. Keep this tab open.');
 
     // Several files can be in flight at once. The receiver processes chunks in
     // order and confirms each file asynchronously, so hundreds of small photos
@@ -1825,10 +2293,11 @@ async function startSend() {
 }
 
 function payloadChunkSize() {
+  // Account for the AES-GCM nonce + tag on the wire as well as the frame header.
   const frameLimit = state.transport === 'relay'
-    ? TUNE.chunkMax + FRAME_HEADER
-    : Math.min(TUNE.chunkMax + FRAME_HEADER, state.pc?.sctp?.maxMessageSize || 64 * 1024);
-  return Math.max(8 * 1024, Math.floor(Math.min(TUNE.chunkMax, frameLimit - FRAME_HEADER)));
+    ? TUNE.chunkMax + FRAME_HEADER + E2E_OVERHEAD
+    : Math.min(TUNE.chunkMax + FRAME_HEADER + E2E_OVERHEAD, state.pc?.sctp?.maxMessageSize || 64 * 1024);
+  return Math.max(8 * 1024, Math.floor(Math.min(TUNE.chunkMax, frameLimit - FRAME_HEADER - E2E_OVERHEAD)));
 }
 
 async function sendFile(file, index) {
@@ -1884,7 +2353,15 @@ async function readFrame(file, start, end, index) {
   view.setUint32(16, bytes.byteLength, true);
   view.setUint32(20, crc32(bytes), true);
   frame.set(bytes, FRAME_HEADER);
-  return { frame, bytes: bytes.byteLength };
+
+  // Seal the whole frame (header + payload) so the relay cannot read file
+  // names, offsets, sizes, or content. `bytes` stays the plaintext payload
+  // length used for credit/flow control.
+  const cryptoSession = state.e2e;
+  if (!cryptoSession?.ready) throw new Error('Encryption is not ready.');
+  const wire = await encryptBytes(cryptoSession, cryptoSession.sendKey, E2E_AAD_DATA, frame);
+  if (state.e2e !== cryptoSession) throw new Error('cancelled');
+  return { frame: wire, bytes: bytes.byteLength };
 }
 
 function crc32(bytes) {
@@ -2292,8 +2769,8 @@ async function acceptIncoming() {
     renderTransferRows(state.recv.sinks.map((sink) => ({ name: sink.displayName, size: sink.size })));
     setStatus(viaRelay ? 'Receiving — encrypted relay' : 'Receiving — direct P2P', 'ok');
     setRoomHint(viaRelay
-      ? 'Files are arriving through Beam’s encrypted relay. Keep this tab open until saving finishes.'
-      : 'Files are streaming straight into this browser. Keep this tab open until saving finishes.');
+      ? 'Files are arriving end-to-end encrypted through Beam’s relay, which only sees ciphertext. Keep this tab open until saving finishes.'
+      : 'Files are arriving end-to-end encrypted, straight into this browser. Keep this tab open until saving finishes.');
   } catch (error) {
     log('receive prep failed: ' + error.message);
     cleanupReceiveSession(state.recv);

@@ -71,6 +71,29 @@ async function waitForServer(url, timeoutMs = 15000) {
   throw new Error('Server did not start');
 }
 
+async function waitForE2E(pageA, pageB) {
+  await Promise.all([
+    pageA.waitForFunction(() => window.__beam?.state.e2e?.ready === true, null, { timeout: 30000 }),
+    pageB.waitForFunction(() => window.__beam?.state.e2e?.ready === true, null, { timeout: 30000 }),
+  ]);
+  const read = (page) => page.evaluate(() => ({
+    code: window.__beam.state.e2e?.safetyCode || '',
+    badgeVisible: Boolean(document.querySelector('#e2eBadge')) && !document.querySelector('#e2eBadge').classList.contains('hidden'),
+    securityVisible: Boolean(document.querySelector('#securityWrap')) && !document.querySelector('#securityWrap').classList.contains('hidden'),
+    codeText: document.querySelector('#securityCode')?.textContent?.trim() || '',
+  }));
+  const [a, b] = await Promise.all([read(pageA), read(pageB)]);
+  const valid = /^[A-HJ-NP-Z2-9]{6}$/;
+  if (!valid.test(a.code) || !valid.test(b.code)) throw new Error(`invalid security code: ${a.code} / ${b.code}`);
+  if (a.code !== b.code) throw new Error(`security codes differ: ${a.code} !== ${b.code}`);
+  if (!a.badgeVisible || !b.badgeVisible) throw new Error('E2E badge is not visible');
+  if (!a.securityVisible || !b.securityVisible || a.codeText !== a.code || b.codeText !== b.code) {
+    throw new Error(`security code block mismatch: ${JSON.stringify({ a, b })}`);
+  }
+  console.log(`E2E ready: security code ${a.code}`);
+  return a.code;
+}
+
 async function main() {
   const testFiles = makeTestFiles();
   const bytes = testFiles.reduce((sum, file) => sum + file.size, 0);
@@ -162,6 +185,7 @@ async function main() {
     await pageA.waitForFunction(() => window.__beam?.state.peerReady === true, null, { timeout: 30000 });
     await pageB.waitForFunction(() => window.__beam?.state.peerReady === true, null, { timeout: 30000 });
     console.log('P2P connected');
+    await waitForE2E(pageA, pageB);
     await pageA.waitForFunction(() => {
       const badge = document.querySelector('#pathBadge');
       return badge && !badge.classList.contains('hidden') && badge.textContent.trim().length > 0;

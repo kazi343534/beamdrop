@@ -168,6 +168,19 @@ async function main() {
     console.log('QR scanner joined room');
     await pageB.waitForFunction(() => window.__beam?.state.peerReady === true, null, { timeout: 30000 });
     await pageA.waitForFunction(() => window.__beam?.state.peerReady === true, null, { timeout: 30000 });
+    await Promise.all([
+      pageA.waitForFunction(() => window.__beam?.state.e2e?.ready === true, null, { timeout: 30000 }),
+      pageB.waitForFunction(() => window.__beam?.state.e2e?.ready === true, null, { timeout: 30000 }),
+    ]);
+    const e2e = await Promise.all([pageA, pageB].map((page) => page.evaluate(() => ({
+      code: window.__beam.state.e2e?.safetyCode || '',
+      badgeVisible: !document.querySelector('#e2eBadge')?.classList.contains('hidden'),
+      codeText: document.querySelector('#securityCode')?.textContent?.trim() || '',
+    }))));
+    assert(/^[A-HJ-NP-Z2-9]{6}$/.test(e2e[0].code), `bad security code on sender: ${e2e[0].code}`);
+    assert(e2e[0].code === e2e[1].code, `security codes differ: ${e2e[0].code} !== ${e2e[1].code}`);
+    assert(e2e.every((item) => item.badgeVisible && item.codeText === item.code), `E2E UI mismatch: ${JSON.stringify(e2e)}`);
+    console.log('E2E ready, security code:', e2e[0].code);
     const scannerClosed = await pageB.evaluate(() => ({
       hidden: document.querySelector('#scanModal').classList.contains('hidden'),
       stream: window.__beam.scan.stream,

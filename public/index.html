@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#07090f">
-  <meta name="description" content="Beam sends files directly between devices in your browser with QR pairing and encrypted relay fallback. No app, no accounts, no cloud storage.">
+  <meta name="description" content="Beam sends end-to-end encrypted files directly between devices in your browser with QR pairing and encrypted relay fallback. No app, no accounts, no cloud storage.">
   <meta name="beam-signal" content="">
   <title>Beam — send files at LAN speed</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/styles.css?v=5">
+  <link rel="stylesheet" href="/styles.css?v=6">
 </head>
 <body>
   <div class="backdrop" aria-hidden="true">
@@ -37,7 +37,7 @@
       <div class="hero">
         <div class="eyebrow-pill">
           <span class="dot dot-green"></span>
-          Encrypted transfer · direct by default
+          End-to-end encrypted · direct by default
         </div>
 
         <h1>Send files at<br><span class="gradient">LAN speed.</span></h1>
@@ -85,7 +85,7 @@
 
         <ul class="features" aria-label="Features">
           <li><span class="tick">✓</span> Fast on Wi-Fi</li>
-          <li><span class="tick">✓</span> Encrypted in transit</li>
+          <li><span class="tick">✓</span> End-to-end encrypted</li>
           <li><span class="tick">✓</span> Any file, any size</li>
           <li><span class="tick">✓</span> QR code scanning</li>
         </ul>
@@ -117,6 +117,10 @@
               <span class="dot" id="statusDot"></span>
               <span id="statusText">Starting…</span>
               <span class="spacer"></span>
+              <span class="e2e-badge hidden" id="e2eBadge" title="End-to-end encrypted — ECDH P-256 key exchange, AES-256-GCM" aria-label="End-to-end encrypted">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+                E2E
+              </span>
               <span class="path-badge hidden" id="pathBadge"></span>
               <span class="speed-badge" id="speedText">—</span>
               <button class="status-link" id="btnLeave" type="button">Leave</button>
@@ -203,15 +207,23 @@
             <div class="qr" id="qrBox"></div>
             <p class="muted small" id="inviteHint">Scan this with the other device, or send it the link.</p>
           </div>
-          <div class="card side-card">
-            <h3>Direct by default</h3>
+          <div class="card side-card e2e-card" id="e2eCard">
+            <h3>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+              End-to-end encrypted
+            </h3>
             <p class="muted small">
-              Beam first tries a direct encrypted WebRTC connection. If a firewall or mobile network blocks it,
-              the transfer falls back to an encrypted relay through this server. Nothing is stored in a cloud.
+              Each device generates a temporary ECDH P-256 key pair and derives an AES-256-GCM key that never leaves
+              the two browsers. Direct WebRTC is tried first; if the network blocks it, the relay only forwards ciphertext.
             </p>
+            <div class="security hidden" id="securityWrap">
+              <span class="security-label">Security code</span>
+              <code class="security-code" id="securityCode">······</code>
+              <p class="muted small">Compare this code on both devices. If both match, nobody is in the middle.</p>
+            </div>
             <ul class="mini-facts">
               <li><span class="dot dot-green"></span> Direct P2P when possible</li>
-              <li><span class="dot dot-green"></span> Automatic encrypted relay</li>
+              <li><span class="dot dot-green"></span> Encrypted relay fallback</li>
               <li><span class="dot dot-green"></span> No account, no cloud storage</li>
             </ul>
           </div>
@@ -228,7 +240,7 @@
   <footer class="footer">
     <span>Beam</span>
     <span class="footer-dot">·</span>
-    <span>Direct P2P with encrypted relay fallback</span>
+    <span>End-to-end encrypted · direct P2P with relay fallback</span>
     <span class="footer-dot">·</span>
     <span>No account, no cloud storage, no tracking</span>
   </footer>
@@ -263,6 +275,6 @@
 
   <script src="/vendor/qrcode.js" defer></script>
   <script src="/vendor/jsqr.js" defer></script>
-  <script src="/app.js?v=5" type="module"></script>
+  <script src="/app.js?v=6" type="module"></script>
 </body>
 </html>
