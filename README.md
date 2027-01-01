@@ -81,9 +81,10 @@ When the deploy finishes, Render gives you an HTTPS URL like `https://beamdrop-x
 
 Good to know about the free plan:
 
-- A free service **sleeps after 15 minutes without traffic** (no page loads and no WebSocket messages). The next visit wakes it in roughly 30–60 seconds, so the very first page load may look slow; after that it stays awake while a room is open. A paid instance (or a scheduled ping) avoids the cold start.
+- A free service **sleeps after 15 minutes without inbound traffic** (no HTTP requests and no WebSocket messages). The next visit wakes it in about a minute (Render shows a loading page), so the very first page load may look slow; after that it stays awake while a room is open. A paid instance (or a scheduled ping) avoids the cold start.
+- Free instances have **512 MB RAM and 0.1 CPU**, and free web services share **750 free instance hours per workspace per month**; a service kept awake around the clock uses almost all of them. Render may also restart a free service at any time.
 - Rooms live in the instance's memory, so a restart or sleep ends open rooms; simply start a new room.
-- Free instances include 100 GB/month of outbound bandwidth and 512 MB RAM. Direct P2P transfers do not use server bandwidth, only the relay fallback does.
+- The Hobby workspace includes **5 GB/month of outbound bandwidth** across all services (reduced from 100 GB in April 2026). Page assets, signaling, and relayed transfers count toward it; direct P2P file data does not. Past 5 GB, Render bills $0.15/GB if a payment method is on file, otherwise free services are suspended for the rest of the month. The relay is therefore only practical for occasional fallbacks on the free plan: at ~7 MB/s, 5 GB is about 12 minutes of total relayed transfer.
 - Each push to `main` redeploys automatically.
 
 **Why not Vercel?** Vercel Functions cap a WebSocket connection's lifetime (5 minutes on Hobby, even with the newer WebSocket support) and do not keep an in-memory room map shared across invocations. Beam's room TTL (30 minutes) and `/relay` fallback need longer-lived connections and shared state, so deploying there means rewriting signaling and relay around an external store, and long relay transfers would still be cut off. Render, Railway, Fly.io, or any container host (the included `Dockerfile` works) run the existing server without changes.
